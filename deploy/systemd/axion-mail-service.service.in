@@ -1,0 +1,22 @@
+[Unit]
+Description=Axion Mail Service
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+User=@USER@
+WorkingDirectory=@APPS_DIR@/current/axion-mail-service/app
+Environment=ASPNETCORE_ENVIRONMENT=Production
+EnvironmentFile=/etc/disc-golf/mail.env
+ExecStart=@DOTNET@ @APPS_DIR@/current/axion-mail-service/app/axion-mail-service.dll
+Restart=on-failure
+RestartSec=10
+SyslogIdentifier=axion-mail-service
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
