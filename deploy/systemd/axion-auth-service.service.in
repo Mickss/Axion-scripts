@@ -1,0 +1,22 @@
+[Unit]
+Description=Axion Auth Service
+After=network-online.target mariadb.service
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+User=@USER@
+WorkingDirectory=@APPS_DIR@/current/axion-auth-service/app
+EnvironmentFile=/etc/disc-golf/db.env
+ExecStart=@JAVA@ -Dspring.profiles.active=prod -Djava.net.preferIPv4Stack=true -jar @APPS_DIR@/current/axion-auth-service/app/app.jar
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=10
+SyslogIdentifier=axion-auth-service
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
