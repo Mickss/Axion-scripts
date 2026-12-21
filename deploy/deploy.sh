@@ -8,10 +8,13 @@ APPS_DIR="${DG_APPS_DIR:-$HOME/dg-apps}"
 WEB_ROOT="${DG_WEB_ROOT:-/var/www/html/app.disc-golf.pl}"
 HEALTH_TIMEOUT="${DG_HEALTH_TIMEOUT:-120}"
 STABLE_SECONDS="${DG_STABLE_SECONDS:-10}"
+BACKUP_DATABASES="${DG_BACKUP_DATABASES:-disc_golf}"
+BACKUP_KEEP="${DG_BACKUP_KEEP:-14}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 RELEASES_DIR="$APPS_DIR/releases"
 CURRENT_DIR="$APPS_DIR/current"
+BACKUPS_DIR="$APPS_DIR/backups"
 HISTORY_LOG="$APPS_DIR/deploy-history.log"
 
 # app name -> "kind port" (kind: jar | dotnet | static)
@@ -32,6 +35,8 @@ Usage: $(basename "$0") <command> [args]
   status                   show deployed versions and service states
   versions <app>           list downloaded versions of an app
   install-unit <app>       install/replace the systemd unit of an app (does not start it)
+  backup-db                dump the database to ~/dg-apps/backups (keeps the newest $BACKUP_KEEP)
+  backups                  list database backups
 
 Apps: ${!APPS[*]}
 EOF
@@ -287,6 +292,45 @@ cmd_install_unit() {
   log "installed and enabled $target (not started)"
 }
 
+cmd_backup_db() {
+  local name file tmp db
+  [[ "$BACKUP_KEEP" =~ ^[1-9][0-9]*$ ]] || die "DG_BACKUP_KEEP must be a positive number"
+  # shellcheck disable=SC2086
+  for db in $BACKUP_DATABASES; do
+    sudo mariadb -N -e "SELECT 1 FROM information_schema.schemata WHERE schema_name = '$db'" | grep -qx 1 \
+      || die "database '$db' does not exist"
+  done
+
+  install -d -m 700 "$BACKUPS_DIR"
+  name="db-$(date +%F-%H%M%S).sql.gz"
+  file="$BACKUPS_DIR/$name"
+  tmp="$BACKUPS_DIR/.$name.tmp"
+  log "dumping $BACKUP_DATABASES to $file"
+  # shellcheck disable=SC2086
+  if ! (umask 077 && sudo mariadb-dump --single-transaction --routines --triggers --events \
+          --databases $BACKUP_DATABASES | gzip > "$tmp"); then
+    rm -f "$tmp"
+    die "mariadb-dump failed"
+  fi
+  if ! zcat "$tmp" | tail -n 1 | grep -q '^-- Dump completed'; then
+    rm -f "$tmp"
+    die "backup is incomplete"
+  fi
+  mv "$tmp" "$file"
+  log "OK: $file ($(du -h "$file" | cut -f1))"
+
+  find "$BACKUPS_DIR" -maxdepth 1 -type f -name 'db-*.sql.gz' -printf '%f\n' | sort -r \
+    | tail -n +"$((BACKUP_KEEP + 1))" | while read -r old; do
+        rm -f "$BACKUPS_DIR/$old"
+        log "removed old backup $old"
+      done
+}
+
+cmd_backups() {
+  [[ -d "$BACKUPS_DIR" ]] || { log "no backups in $BACKUPS_DIR"; return 0; }
+  find "$BACKUPS_DIR" -maxdepth 1 -type f -name 'db-*.sql.gz' -printf '%f  %s bytes\n' | sort
+}
+
 main() {
   [[ "$(id -u)" != 0 ]] || die "run as the app user (it uses sudo where needed), not as root"
   local cmd="${1:-}"
@@ -303,6 +347,8 @@ main() {
     status)       cmd_status ;;
     versions)     [[ $# -eq 1 ]] || { usage; exit 1; }; cmd_versions "$1" ;;
     install-unit) [[ $# -eq 1 ]] || { usage; exit 1; }; cmd_install_unit "$1" ;;
+    backup-db)    [[ $# -eq 0 ]] || { usage; exit 1; }; cmd_backup_db ;;
+    backups)      cmd_backups ;;
     -h|--help|help) usage ;;
     *) usage; exit 1 ;;
   esac

@@ -8,6 +8,8 @@
 ./deploy.sh status                           # current / previous version and service state of every app
 ./deploy.sh versions disc-golf-service       # downloaded versions
 ./deploy.sh install-unit disc-golf-service   # install/replace the systemd unit (does not start it)
+./deploy.sh backup-db                        # dump the database to ~/dg-apps/backups/db-<date>.sql.gz
+./deploy.sh backups                          # list database backups
 ```
 
 Apps: `axion-api-gateway`, `axion-auth-service`, `disc-golf-service`, `axion-mail-service` (systemd services)
@@ -40,7 +42,24 @@ Every deploy and rollback is appended to `~/dg-apps/deploy-history.log`.
 | disc-golf-ui | static | - | - |
 
 Settings (environment variables): `DG_APPS_DIR` (default `~/dg-apps`), `DG_WEB_ROOT`
-(default `/var/www/html/app.disc-golf.pl`), `DG_HEALTH_TIMEOUT` (default 120 s), `GITHUB_OWNER`.
+(default `/var/www/html/app.disc-golf.pl`), `DG_HEALTH_TIMEOUT` (default 120 s), `GITHUB_OWNER`,
+`DG_BACKUP_DATABASES` (default `disc_golf`), `DG_BACKUP_KEEP` (default 14).
+
+## Database backup
+
+Run `backup-db` before deploying a version with a database migration (Flyway runs it on startup).
+It runs `sudo mariadb-dump --single-transaction` (no downtime), checks that the dump is complete,
+saves it as `~/dg-apps/backups/db-<date>-<time>.sql.gz` (readable only by the app user) and deletes
+backups beyond the newest `DG_BACKUP_KEEP`. Backups stay on the same server, so copy important ones
+elsewhere.
+
+Restore (overwrites the tables in the dump; stop the apps that use the database first):
+
+```
+sudo systemctl stop disc-golf-service axion-auth-service
+zcat ~/dg-apps/backups/db-<date>-<time>.sql.gz | sudo mariadb
+sudo systemctl start disc-golf-service axion-auth-service
+```
 
 ## Server layout
 
@@ -49,6 +68,7 @@ Settings (environment variables): `DG_APPS_DIR` (default `~/dg-apps`), `DG_WEB_R
   releases/<app>-<version>/       downloaded artifact, SHA256SUMS, app/
   current/<app> -> ../releases/<app>-<version>
   current/<app>.previous          release used by `rollback`
+  backups/db-<date>-<time>.sql.gz database backups (`backup-db`)
   deploy-history.log
 /etc/disc-golf/                   root:root 700
   db.env, mail.env                root:root 600, never in git (see env/*.example)
